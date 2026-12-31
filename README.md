@@ -1,19 +1,58 @@
-# DDPG paddle agent
+# DDPG Breakout
 
-Extract into a fresh folder. Run these commands inside the DDPG directory using Bash and g++-16 with C++23 mdspan support. The first run builds the executable. Use a UTF-8 terminal with at least 46 columns and 23 rows.
+A Breakout agent trained from scratch in C++23 with Deep Deterministic Policy Gradient (DDPG). The actor controls the paddle’s horizontal velocity with a single continuous action. The networks, backpropagation, Adam optimizer, replay buffer and game physics use only the C++ standard library.
 
-| Command | Behavior |
+The included [trained policy](trained.actor) cleared **51 of 64 games** and broke **34.78 of 35 bricks per game** on the fixed evaluation set.
+
+## Watch the agent
+
+Use Bash, a C++23 compiler and a standard library with `<mdspan>` and `<format>`. The script defaults to `g++-16`. Use a UTF-8 terminal with ANSI color support, at least 46 columns wide and 23 rows tall.
+
+```bash
+git clone https://github.com/cartercpp/ddpg-breakout.git
+cd ddpg-breakout
+bash run.sh
+```
+
+The first run builds the executable and loads `trained.actor`. Press Enter to quit. To select another compatible compiler, set `CXX` on the first build, for example `CXX=g++ bash run.sh`.
+
+## Train and evaluate
+
+| Command | What it does |
 | --- | --- |
-| `bash run.sh` | Watch the included trained.actor. Press Enter to exit. |
-| `bash run.sh --eval` | Evaluate the included policy on 64 fixed launches without exploration. |
-| `bash run.sh --train` | Train from scratch for 30,000 updates and evaluate the best checkpoint. |
-| `bash run.sh --watch best.actor` | Watch your own saved policy. |
-| `bash run.sh --interactive` | Train from scratch. Press Enter to watch the best checkpoint so far, then Enter to exit. |
+| `bash run.sh --eval` | Evaluate the included policy without exploration noise. |
+| `bash run.sh --train` | Train from scratch for 30,000 updates, then evaluate the best checkpoint. |
+| `bash run.sh --watch best.actor` | Watch your trained agent. |
+| `bash run.sh --eval best.actor` | Evaluate your saved checkpoint on the same 64 launches. |
+| `bash run.sh --interactive` | Train from scratch. Press Enter to watch the best checkpoint so far and Enter again to exit. |
 
-Training replaces best.actor in this directory. Copy it elsewhere to keep a run. The bundled trained.actor stays untouched. Both are inference weights only. Every training run starts with random weights. The training display measures the current policy on 32 fixed launches every 1,000 updates. The checkpoint maximizes blocks broken, breaking ties by games cleared. The final evaluation uses 64 different launches and a 2,000-step cap per game.
+Training starts with random weights and replaces `best.actor`. Copy it elsewhere to keep a previous run. The bundled `trained.actor` stays unchanged. Both files contain inference weights only.
 
-## What changed
+Every 1,000 updates, the agent plays 32 fixed validation games. The checkpoint with the most bricks broken wins, with ties decided by games cleared. Final evaluation uses 64 different launches, split evenly between leftward and rightward starts. Each game ends on a miss, a cleared board or a 2,000-step limit.
 
-The 42 × 42 board is still rendered. The actor observes three simulator features instead of four pixel frames. They are the ball's horizontal offset from paddle center in paddle widths, the ball's horizontal velocity, and its normalized vertical distance to the paddle multiplied by its vertical velocity. The policy has no access to future trajectories. It learns a continuous velocity with DDPG. The brick layout is omitted from the observations. The original CNN classes remain available.
+To reproduce the bundled policy’s evaluation, run `bash run.sh --eval`. Fresh training runs can vary.
 
-The actor uses 3 → 16 → 1 with ReLU and tanh. The critic uses 4 → 32 → 32 → 1 with ReLU hidden layers and a linear output. Dense output weights start in ±0.003. Replay starts with 4,096 uniform random actions, followed by Gaussian exploration with standard deviation 0.35. Each update uses 32 transitions. The reward terms are unchanged. Six physics substeps keep ball motion independent of paddle speed before contact. A time limit truncates a rollout without marking it terminal.
+```text
+22.44 hits/game | 34.78 blocks/game | 51 of 64 cleared
+```
+
+## How it works
+
+The terminal renders a 42 × 42 board. The policy observes three values from the simulator.
+
+- The ball’s horizontal offset from the paddle center, measured in paddle widths
+- The ball’s horizontal velocity
+- The vertical distance to the paddle, divided by the paddle’s y-coordinate and multiplied by the ball’s vertical velocity
+
+The agent has no direct view of the brick layout. The CNN classes in this repository are optional and unused in this configuration.
+
+| Network | Layer sizes | Activations |
+| --- | --- | --- |
+| Actor | 3 → 16 → 1 | ReLU, tanh |
+| Critic | 4 → 32 → 32 → 1 | ReLU, ReLU, linear |
+
+The actor outputs a value in [−1, 1], which scales to a maximum paddle speed of three cells per step. The critic takes the three observations plus the action and predicts a single Q-value.
+
+Training fills the replay buffer with 4,096 uniformly random actions, then adds Gaussian exploration noise with a standard deviation of 0.35. Each update samples 32 transitions. The actor and critic use Adam with learning rates of 0.0003 and 0.001 respectively. The discount factor is 0.97 and the target networks use a soft update rate of 0.005.
+
+See [main.cpp](main.cpp) for the simulation and rewards, [ddpg.cpp](ddpg.cpp) for the training loop and [neural_network.cpp](neural_network.cpp) for the dense layers and gradients.
